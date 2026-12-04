@@ -5,4 +5,4 @@ Disallow: /api/
 Disallow: /orden/
 Disallow: /checkout
 
-Sitemap: /sitemap.xml
+Sitemap: https://candyblush-f23f.vercel.app/sitemap.xml
