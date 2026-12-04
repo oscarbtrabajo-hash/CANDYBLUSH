@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 500" fill="none">
+  <defs>
+    <linearGradient id="fbBg" x1="0" y1="0" x2="500" y2="500" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FAF7F5"/>
+      <stop offset="100%" stop-color="#F3E2E4"/>
+    </linearGradient>
+  </defs>
+  <rect width="500" height="500" rx="36" fill="url(#fbBg)"/>
+  <circle cx="250" cy="220" r="92" fill="#FFFFFF" stroke="#E5C8CF" stroke-width="2"/>
+  <rect x="218" y="168" width="64" height="104" rx="18" fill="#F1DFE4" stroke="#8B263E" stroke-width="2"/>
+  <rect x="234" y="142" width="32" height="28" rx="8" fill="#4A0E24"/>
+  <text x="250" y="360" text-anchor="middle" font-family="Georgia, serif" font-size="24" font-weight="bold" fill="#8B263E">CANDY BLUSH</text>
+  <text x="250" y="388" text-anchor="middle" font-family="Arial, sans-serif" font-size="12" letter-spacing="2" fill="#6B5E62">ROMAS BEAUTY · VENEZUELA</text>
+</svg>

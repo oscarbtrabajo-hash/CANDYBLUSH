@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 500" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="500" y2="500" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FAF7F5"/>
+      <stop offset="100%" stop-color="#EFE5EB"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="150" y1="140" x2="350" y2="430" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.96"/>
+      <stop offset="100%" stop-color="#EFE5EB" stop-opacity="0.9"/>
+    </linearGradient>
+  </defs>
+  <rect width="500" height="500" rx="32" fill="url(#bg)"/>
+  <circle cx="415" cy="95" r="72" fill="#ffffff" fill-opacity="0.35"/>
+  <circle cx="88" cy="410" r="90" fill="#ffffff" fill-opacity="0.28"/>
+  <ellipse cx="250" cy="438" rx="115" ry="16" fill="#1F1A1C" fill-opacity="0.08"/>
+  <rect x="34" y="32" width="184" height="32" rx="16" fill="#FFFFFF" fill-opacity="0.92"/>
+  <text x="126" y="52" text-anchor="middle" font-family="Arial, sans-serif" font-size="10.5" font-weight="bold" letter-spacing="1.3" fill="#8B263E">PIEL SECA / SENSIBLE</text>
+  
+        <rect x="115" y="175" width="270" height="235" rx="22" fill="#FFFFFF" stroke="#8B263E" stroke-width="2.5"/>
+        <rect x="115" y="175" width="270" height="58" rx="22" fill="#8B263E" fill-opacity="0.14"/>
+        <rect x="148" y="255" width="54" height="122" rx="14" fill="#EFE5EB" stroke="#8B263E" stroke-width="1.5"/>
+        <rect x="223" y="242" width="54" height="135" rx="14" fill="#FAF7F5" stroke="#8B263E" stroke-width="1.5"/>
+        <rect x="298" y="268" width="54" height="109" rx="14" fill="#EFE5EB" stroke="#8B263E" stroke-width="1.5"/>
+        <text x="250" y="208" text-anchor="middle" font-family="Georgia, serif" font-size="17" font-weight="bold" fill="#1F1A1C">KIT HIDRATACIÓN</text>
+        <text x="250" y="395" text-anchor="middle" font-family="Arial, sans-serif" font-size="10.5" letter-spacing="1.6" fill="#8B263E">BARRERA & GLOW</text>
+        
+  <text x="250" y="472" text-anchor="middle" font-family="Arial, sans-serif" font-size="10.5" letter-spacing="2.2" fill="#6B5E62">CANDYBLUSH · ROMAS BEAUTY</text>
+</svg>

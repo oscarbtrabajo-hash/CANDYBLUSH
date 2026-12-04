@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" fill="none">
+  <rect width="400" height="400" fill="#FAF2F4"/>
+  <circle cx="200" cy="200" r="185" fill="#F6E6EB"/>
+  <path d="M150 135 C150 85, 250 85, 250 135" stroke="#D17491" stroke-width="8" stroke-linecap="round" fill="none"/>
+  <rect x="108" y="130" width="184" height="196" rx="22" fill="#F3B8CC" stroke="#D17491" stroke-width="2.5"/>
+  <rect x="134" y="162" width="132" height="118" rx="14" fill="#FFFFFF" fill-opacity="0.92"/>
+  <text x="200" y="212" text-anchor="middle" font-family="Georgia, serif" font-size="22" font-weight="bold" fill="#8B263E">CANDY</text>
+  <text x="200" y="238" text-anchor="middle" font-family="Georgia, serif" font-size="22" font-weight="bold" fill="#8B263E">BLUSH</text>
+  <text x="200" y="262" text-anchor="middle" font-family="Arial, sans-serif" font-size="10" letter-spacing="2" fill="#6B5E62">EVENTOS &amp; PR</text>
+</svg>

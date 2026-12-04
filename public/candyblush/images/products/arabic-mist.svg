@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 500" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="500" y2="500" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FAF7F5"/>
+      <stop offset="100%" stop-color="#F3E2E4"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="150" y1="140" x2="350" y2="430" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.96"/>
+      <stop offset="100%" stop-color="#F3E2E4" stop-opacity="0.9"/>
+    </linearGradient>
+  </defs>
+  <rect width="500" height="500" rx="32" fill="url(#bg)"/>
+  <circle cx="415" cy="95" r="72" fill="#ffffff" fill-opacity="0.35"/>
+  <circle cx="88" cy="410" r="90" fill="#ffffff" fill-opacity="0.28"/>
+  <ellipse cx="250" cy="438" rx="115" ry="16" fill="#1F1A1C" fill-opacity="0.08"/>
+  <rect x="34" y="32" width="184" height="32" rx="16" fill="#FFFFFF" fill-opacity="0.92"/>
+  <text x="126" y="52" text-anchor="middle" font-family="Arial, sans-serif" font-size="10.5" font-weight="bold" letter-spacing="1.3" fill="#8B263E">CUERPO & CABELLO</text>
+  
+        <rect x="220" y="118" width="60" height="58" rx="12" fill="#8B263E" fill-opacity="0.9"/>
+        <rect x="234" y="176" width="32" height="22" fill="#D9C2C8"/>
+        <rect x="165" y="198" width="170" height="218" rx="28" fill="url(#glass)" stroke="#8B263E" stroke-width="2.5"/>
+        <rect x="190" y="248" width="120" height="118" rx="8" fill="#FFFFFF" fill-opacity="0.96" stroke="#8B263E" stroke-opacity="0.35"/>
+        <text x="250" y="298" text-anchor="middle" font-family="Georgia, serif" font-size="18" font-weight="bold" fill="#1F1A1C">BRUMA ÁRABE</text>
+        <text x="250" y="324" text-anchor="middle" font-family="Arial, sans-serif" font-size="10" letter-spacing="1.8" fill="#8B263E">VAINILLA & ÁMBAR</text>
+        
+  <text x="250" y="472" text-anchor="middle" font-family="Arial, sans-serif" font-size="10.5" letter-spacing="2.2" fill="#6B5E62">CANDYBLUSH · ROMAS BEAUTY</text>
+</svg>
