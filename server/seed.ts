@@ -514,6 +514,7 @@ export function createInitialSeed(): DatabaseSchema {
       {
         id: 'ord-seed-1',
         order_code: 'CB-1046',
+        lineType: 'producto',
         created_at: new Date(Date.now() - 86400000 * 3).toISOString(),
         customer_name: 'Valeria Mendoza',
         customer_id_doc: 'V-27.340.812',
@@ -539,6 +540,7 @@ export function createInitialSeed(): DatabaseSchema {
       {
         id: 'ord-seed-2',
         order_code: 'CB-1047',
+        lineType: 'producto',
         created_at: new Date(Date.now() - 86400000).toISOString(),
         customer_name: 'Camila Salazar',
         customer_id_doc: 'V-29.118.404',
@@ -547,7 +549,7 @@ export function createInitialSeed(): DatabaseSchema {
         delivery_method: 'pickup',
         shipping_city: 'Barcelona, Anzoátegui',
         shipping_agency_or_address:
-          'Retiro en Romas Beauty: C.C. Parque Morichal, Local 14',
+          'Retiro en Romas Beauty: Barcelona, Anzoátegui, Venezuela',
         payment_method: 'efectivo_tienda',
         payment_reference: 'Pago en tienda al retirar',
         subtotal_usd: 51.5,
@@ -562,6 +564,33 @@ export function createInitialSeed(): DatabaseSchema {
         accepted_terms: true,
         source_page: '/tienda?categoria=perfumes',
       },
+      {
+        id: 'ord-seed-3',
+        order_code: 'CB-1048',
+        lineType: 'curso',
+        created_at: new Date(Date.now() - 43200000).toISOString(),
+        customer_name: 'Sofía Martínez',
+        customer_id_doc: 'V-28.450.210',
+        customer_email: 'sofia.martinez@ejemplo.com',
+        customer_whatsapp: '0414-7788990',
+        delivery_method: 'pickup',
+        shipping_city: 'Barcelona, Anzoátegui',
+        shipping_agency_or_address:
+          'Reserva Academia CandyBlush (Sin envío físico)',
+        payment_method: 'pago_movil',
+        payment_reference: '918273',
+        subtotal_usd: 39.5,
+        discount_usd: 0,
+        promo_code: null,
+        shipping_cost_usd: 0,
+        total_usd: 39.5,
+        bcv_rate_applied: 48.5,
+        total_bs: 1915.75,
+        payment_status: 'verified',
+        order_status: 'completed',
+        accepted_terms: true,
+        source_page: '/cursos?source=manychat&interest=cursos',
+      },
     ],
     order_items: [
       {
@@ -573,6 +602,7 @@ export function createInitialSeed(): DatabaseSchema {
         unit_price_usd_snapshot: 17.0,
         quantity: 1,
         line_total_usd: 17.0,
+        lineType: 'producto',
       },
       {
         id: 'oi-seed-2',
@@ -583,6 +613,7 @@ export function createInitialSeed(): DatabaseSchema {
         unit_price_usd_snapshot: 19.0,
         quantity: 1,
         line_total_usd: 19.0,
+        lineType: 'producto',
       },
       {
         id: 'oi-seed-3',
@@ -593,6 +624,7 @@ export function createInitialSeed(): DatabaseSchema {
         unit_price_usd_snapshot: 32.0,
         quantity: 1,
         line_total_usd: 32.0,
+        lineType: 'producto',
       },
       {
         id: 'oi-seed-4',
@@ -603,17 +635,40 @@ export function createInitialSeed(): DatabaseSchema {
         unit_price_usd_snapshot: 19.5,
         quantity: 1,
         line_total_usd: 19.5,
+        lineType: 'producto',
+      },
+      {
+        id: 'oi-seed-5',
+        order_id: 'ord-seed-3',
+        product_id: 'curso-masterclass-skincare',
+        product_name_snapshot:
+          'Masterclass Presencial de Skincare Coreano',
+        unit_price_usd_snapshot: 39.5,
+        quantity: 1,
+        line_total_usd: 39.5,
+        lineType: 'curso',
       },
     ],
     leads: [
       {
         id: 'lead-seed-1',
+        lineType: 'b2b',
         name: 'Mariana Rojas',
         email: 'mariana.estetica@ejemplo.com',
         whatsapp: '0414-3889012',
         skin_interest: 'B2B / Media Kit - Aura Estética Barcelona, Venezuela',
         source_page: '/#casos-exito',
         created_at: new Date(Date.now() - 86400000 * 2).toISOString(),
+      },
+      {
+        id: 'lead-seed-2',
+        lineType: 'curso',
+        name: 'Gabriela Contreras',
+        email: 'gabriela.c@ejemplo.com',
+        whatsapp: '0412-8877665',
+        skin_interest: 'Lista de espera · Masterclass Maquillaje Social Pro',
+        source_page: '/cursos',
+        created_at: new Date(Date.now() - 36000000).toISOString(),
       },
     ],
   };

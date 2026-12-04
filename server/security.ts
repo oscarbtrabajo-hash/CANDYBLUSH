@@ -1,35 +1,59 @@
+import './env.js';
 import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 
-const SESSION_SECRET =
-  process.env.SESSION_SECRET || 'cb_romas_dev_secret_change_in_production_2026';
+const RUNTIME_FALLBACK_SECRET = crypto.randomBytes(32).toString('hex');
 
-const ADMIN_EMAIL = (
-  process.env.ADMIN_EMAIL || 'admin@candyblushromas.com'
-).toLowerCase();
+function getSessionSecret(): string {
+  return process.env.SESSION_SECRET?.trim() || RUNTIME_FALLBACK_SECRET;
+}
 
-// Password verification using scrypt + timingSafeEqual.
-// In production, supply ADMIN_PASSWORD_HASH (format: salt:hash).
-const DEFAULT_ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'RomasAdmin2026!';
-const DEFAULT_SALT = crypto.createHash('sha256').update(SESSION_SECRET).digest('hex').slice(0, 16);
-const EFFECTIVE_ADMIN_HASH =
-  process.env.ADMIN_PASSWORD_HASH ||
-  `${DEFAULT_SALT}:${crypto.scryptSync(DEFAULT_ADMIN_PASSWORD, DEFAULT_SALT, 64).toString('hex')}`;
+export function getAdminEmail(): string {
+  return (
+    process.env.ADMIN_EMAIL?.trim() || 'admin@candyblushromas.com'
+  ).toLowerCase();
+}
+
+export function isAdminPasswordConfigured(): boolean {
+  return Boolean(
+    process.env.ADMIN_PASSWORD_HASH?.trim() ||
+      process.env.ADMIN_PASSWORD?.trim() ||
+      process.env.VITE_ADMIN_KEY?.trim()
+  );
+}
 
 export const ADMIN_COOKIE_NAME = 'cb_admin_session';
 export const ORDER_COOKIE_NAME = 'cb_order_receipt';
 
 export function verifyAdminCredentials(email: string, password: string): boolean {
   if (typeof email !== 'string' || typeof password !== 'string') return false;
-  if (email.trim().toLowerCase() !== ADMIN_EMAIL) return false;
+  if (!password) return false;
+  if (email.trim().toLowerCase() !== getAdminEmail()) return false;
 
-  const parts = EFFECTIVE_ADMIN_HASH.split(':');
-  if (parts.length !== 2) return false;
-  const [salt, expectedHex] = parts;
-  const derived = crypto.scryptSync(password, salt, 64);
-  const expected = Buffer.from(expectedHex, 'hex');
-  if (derived.length !== expected.length) return false;
-  return crypto.timingSafeEqual(derived, expected);
+  const configuredHash = process.env.ADMIN_PASSWORD_HASH?.trim();
+  if (configuredHash) {
+    const parts = configuredHash.split(':');
+    if (parts.length !== 2) return false;
+    const [salt, expectedHex] = parts;
+    if (!salt || !/^[0-9a-fA-F]+$/.test(expectedHex)) return false;
+    const derived = crypto.scryptSync(password, salt, 64);
+    const expected = Buffer.from(expectedHex, 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  }
+
+  const configuredPassword =
+    process.env.ADMIN_PASSWORD?.trim() || process.env.VITE_ADMIN_KEY?.trim();
+  if (!configuredPassword) return false;
+
+  const salt = crypto
+    .createHash('sha256')
+    .update(getSessionSecret())
+    .digest('hex')
+    .slice(0, 16);
+  const derivedInput = crypto.scryptSync(password, salt, 64);
+  const derivedExpected = crypto.scryptSync(configuredPassword, salt, 64);
+  return crypto.timingSafeEqual(derivedInput, derivedExpected);
 }
 
 interface SignedPayload {
@@ -46,7 +70,7 @@ export function signToken(payload: Omit<SignedPayload, 'exp'>, ttlSeconds: numbe
   };
   const encoded = Buffer.from(JSON.stringify(fullPayload)).toString('base64url');
   const sig = crypto
-    .createHmac('sha256', SESSION_SECRET)
+    .createHmac('sha256', getSessionSecret())
     .update(encoded)
     .digest('base64url');
   return `${encoded}.${sig}`;
@@ -58,7 +82,7 @@ export function verifyToken(token: string | undefined): SignedPayload | null {
   if (parts.length !== 2) return null;
   const [encoded, sig] = parts;
   const expectedSig = crypto
-    .createHmac('sha256', SESSION_SECRET)
+    .createHmac('sha256', getSessionSecret())
     .update(encoded)
     .digest('base64url');
 

@@ -7,6 +7,8 @@ export type ProductCategory =
 
 export type ItemType = 'physical' | 'course' | 'kit';
 
+export type LineType = 'producto' | 'curso' | 'b2b';
+
 export interface Product {
   id: string;
   sku: string;
@@ -68,6 +70,7 @@ export type OrderStatus =
 export interface Order {
   id: string;
   order_code: string;
+  lineType: LineType;
   created_at: string;
   customer_name: string;
   customer_id_doc: string;
@@ -99,10 +102,12 @@ export interface OrderItem {
   unit_price_usd_snapshot: number;
   quantity: number;
   line_total_usd: number;
+  lineType?: LineType;
 }
 
 export interface InboundLead {
   id: string;
+  lineType: LineType;
   name: string;
   email: string;
   whatsapp: string;
@@ -126,4 +131,5 @@ export interface CartQuote {
   bcv_rate: number;
   total_bs: number;
   has_physical_items: boolean;
+  has_course_items?: boolean;
 }

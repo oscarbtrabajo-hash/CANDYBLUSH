@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { CheckCircle2, ChevronDown, MessageCircle, Sparkles } from 'lucide-react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { CheckCircle2, ChevronDown, MessageCircle, Sparkles, X } from 'lucide-react';
 import { CandyIcon } from '../components/CandyIcon';
 import { ProductCard } from '../components/ProductCard';
 import { SafeImage } from '../components/SafeImage';
@@ -10,7 +10,12 @@ import { ASSETS, BRAND_LOGOS } from '../data/assets';
 import { useStore } from '../context/StoreContext';
 import { api } from '../lib/api';
 import { formatBs, formatUsd, usdToBs } from '../lib/currency';
-import { getInboundSource } from '../lib/tracking';
+import {
+  clearCampaignContext,
+  getCampaignContext,
+  getInboundSource,
+  resolveInterestToCategory,
+} from '../lib/tracking';
 import { WHATSAPP_CONTACT_URL } from '../lib/whatsapp';
 import type { Product } from '../types';
 
@@ -24,8 +29,25 @@ const B2B_METRICS = [
 export function HomePage() {
   const { settings, featuredProducts, addToCart } = useStore();
   const navigate = useNavigate();
+  const location = useLocation();
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [allProducts, setAllProducts] = useState<Product[]>([]);
+  const [showCampaignBanner, setShowCampaignBanner] = useState(true);
+  const campaignCtx = getCampaignContext();
+  const campaignCategory = campaignCtx?.interest
+    ? resolveInterestToCategory(campaignCtx.interest)
+    : null;
+
+  // Waitlist Academia MQL (lineType: 'curso')
+  const [waitlistName, setWaitlistName] = useState('');
+  const [waitlistEmail, setWaitlistEmail] = useState('');
+  const [waitlistWhatsapp, setWaitlistWhatsapp] = useState('');
+  const [waitlistSubmitting, setWaitlistSubmitting] = useState(false);
+  const [waitlistError, setWaitlistError] = useState<string | null>(null);
+  const [waitlistDone, setWaitlistDone] = useState<{
+    name: string;
+    email: string;
+  } | null>(null);
 
   // Quiz / Asesoría MQL state
   const [showQuizForm, setShowQuizForm] = useState(false);
@@ -81,6 +103,7 @@ export function HomePage() {
         whatsapp: quizWhatsapp,
         skin_interest: `[MQL - Quiz Skincare] Piel ${quizSkin} · ${quizGoal}`,
         source_page: getInboundSource(),
+        lineType: 'producto',
       });
 
       const pool = allProducts.length > 0 ? allProducts : featuredProducts;
@@ -113,6 +136,7 @@ export function HomePage() {
         whatsapp: b2bWhatsapp,
         skin_interest: '[MQL - B2B Media Kit] Solicitud Trabaja Conmigo',
         source_page: `${getInboundSource()}#creamos-juntas`,
+        lineType: 'b2b',
       });
       setB2bConfirmation({
         brand: b2bBrand,
@@ -128,6 +152,32 @@ export function HomePage() {
       );
     } finally {
       setB2bSubmitting(false);
+    }
+  };
+
+  const handleWaitlistSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setWaitlistError(null);
+    setWaitlistSubmitting(true);
+    try {
+      await api.submitLead({
+        name: waitlistName,
+        email: waitlistEmail,
+        whatsapp: waitlistWhatsapp,
+        skin_interest: 'Lista de espera · Próxima edición Academia CandyBlush',
+        source_page: `${location.pathname}#academia-lista-espera`,
+        lineType: 'curso',
+      });
+      setWaitlistDone({ name: waitlistName, email: waitlistEmail });
+      setWaitlistName('');
+      setWaitlistEmail('');
+      setWaitlistWhatsapp('');
+    } catch (err) {
+      setWaitlistError(
+        err instanceof Error ? err.message : 'No se pudo registrar tu cupo.'
+      );
+    } finally {
+      setWaitlistSubmitting(false);
     }
   };
 
@@ -207,6 +257,46 @@ export function HomePage() {
       </section>
 
       <div className="mx-auto max-w-7xl space-y-12 px-4 py-8 sm:px-6 lg:px-8">
+        {showCampaignBanner && campaignCtx && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#e3cdd7] bg-[#fff4fa] px-4 py-3 text-xs text-[#4e092e]">
+            <div className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4 shrink-0 text-[#940451]" />
+              <span>
+                Bienvenida desde{' '}
+                <strong className="capitalize">{campaignCtx.source}</strong>
+                {campaignCtx.interest
+                  ? ` · Preparamos recomendaciones para tu interés en ${campaignCtx.interest}.`
+                  : ' · Explora Romas Beauty y Academia CandyBlush.'}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <Link
+                to={
+                  campaignCategory === 'cursos'
+                    ? '/cursos'
+                    : campaignCategory
+                      ? `/tienda?categoria=${campaignCategory}`
+                      : '/tienda'
+                }
+                className="rounded-full bg-[#210713] px-3.5 py-1.5 font-semibold text-white hover:bg-[#55213a]"
+              >
+                Ir directo a ver →
+              </Link>
+              <button
+                type="button"
+                aria-label="Cerrar bienvenida"
+                onClick={() => {
+                  clearCampaignContext();
+                  setShowCampaignBanner(false);
+                }}
+                className="rounded-full p-1 text-[#6c4056] hover:bg-[#f3dce5]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* 2. Elige tu experiencia (Sin superposición de texto sobre imágenes) */}
         <section>
           <h2 className="font-serif not-italic mb-5 text-center text-xl uppercase tracking-wide text-[#4e092e] sm:text-2xl">
@@ -666,6 +756,83 @@ export function HomePage() {
                   </article>
                 );
               })}
+            </div>
+
+            {/* Lista de espera para próximos talleres (lineType: curso) */}
+            <div
+              id="academia-lista-espera"
+              className="mt-6 rounded-2xl border border-[#e3cdd7] bg-[#fff4fa] p-5 sm:p-6"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-serif not-italic text-lg text-[#4e092e]">
+                    Lista de espera · Próximos Talleres y Masterclasses
+                  </h3>
+                  <p className="text-xs text-[#6c4056]">
+                    Regístrate para recibir fechas VIP en Barcelona, Venezuela o preventa online.
+                  </p>
+                </div>
+              </div>
+
+              <form
+                onSubmit={handleWaitlistSubmit}
+                className="mt-4 grid gap-3 sm:grid-cols-4"
+              >
+                <input
+                  type="text"
+                  required
+                  value={waitlistName}
+                  onChange={(e) => setWaitlistName(e.target.value)}
+                  placeholder="Tu nombre *"
+                  className="min-h-[44px] rounded-xl border border-[#a9959d] bg-white px-3.5 text-sm outline-none focus:border-[#940451]"
+                />
+                <input
+                  type="email"
+                  required
+                  value={waitlistEmail}
+                  onChange={(e) => setWaitlistEmail(e.target.value)}
+                  placeholder="Tu correo *"
+                  className="min-h-[44px] rounded-xl border border-[#a9959d] bg-white px-3.5 text-sm outline-none focus:border-[#940451]"
+                />
+                <input
+                  type="tel"
+                  value={waitlistWhatsapp}
+                  onChange={(e) => setWaitlistWhatsapp(e.target.value)}
+                  placeholder="WhatsApp (ej. 0414-0000000)"
+                  className="min-h-[44px] rounded-xl border border-[#a9959d] bg-white px-3.5 text-sm outline-none focus:border-[#940451]"
+                />
+                <button
+                  type="submit"
+                  disabled={waitlistSubmitting}
+                  className="min-h-[44px] rounded-full bg-[#210713] px-5 text-xs font-semibold text-white hover:bg-[#55213a] disabled:opacity-60"
+                >
+                  {waitlistSubmitting ? 'Registrando...' : 'Unirme a lista de espera'}
+                </button>
+              </form>
+
+              {waitlistError && (
+                <p role="alert" className="mt-2 text-xs font-medium text-[#940451]">
+                  {waitlistError}
+                </p>
+              )}
+              {waitlistDone && (
+                <div
+                  role="status"
+                  className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#1E7E56]/30 bg-[#1E7E56]/10 px-4 py-3 text-xs text-[#1F1A1C]"
+                >
+                  <span className="font-semibold text-[#1E7E56]">
+                    ¡Cupo en lista de espera confirmado para {waitlistDone.name} (
+                    {waitlistDone.email})! Estado: Registrado en Academia CandyBlush.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setWaitlistDone(null)}
+                    className="rounded-full border border-[#86576d] bg-white px-3 py-1 text-[11px] font-medium text-[#210917]"
+                  >
+                    Cerrar aviso
+                  </button>
+                </div>
+              )}
             </div>
           </section>
         )}

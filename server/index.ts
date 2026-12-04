@@ -1,3 +1,4 @@
+import './env.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,7 +17,9 @@ import {
   ADMIN_COOKIE_NAME,
   ORDER_COOKIE_NAME,
   canAccessOrder,
+  getAdminEmail,
   isAdminAuthenticated,
+  isAdminPasswordConfigured,
   isValidEmail,
   isValidImageUrl,
   isValidPhone,
@@ -30,15 +33,92 @@ import {
 } from './security.js';
 import type {
   ItemType,
+  LineType,
+  Order,
+  OrderItem,
   OrderStatus,
   PaymentStatus,
   Product,
   ProductCategory,
 } from './types.js';
 
+const VALID_LINE_TYPES: LineType[] = ['producto', 'curso', 'b2b'];
+
+function inferLeadLineType(
+  rawLineType: unknown,
+  skinInterest: string,
+  sourcePage: string
+): LineType {
+  if (typeof rawLineType === 'string' && VALID_LINE_TYPES.includes(rawLineType as LineType)) {
+    return rawLineType as LineType;
+  }
+  const haystack = `${skinInterest} ${sourcePage}`.toLowerCase();
+  if (
+    haystack.includes('b2b') ||
+    haystack.includes('media kit') ||
+    haystack.includes('alianza') ||
+    haystack.includes('casos-de-exito') ||
+    haystack.includes('creamos-juntas')
+  ) {
+    return 'b2b';
+  }
+  if (
+    haystack.includes('curso') ||
+    haystack.includes('masterclass') ||
+    haystack.includes('taller') ||
+    haystack.includes('lista de espera') ||
+    haystack.includes('academia')
+  ) {
+    return 'curso';
+  }
+  return 'producto';
+}
+
+async function dispatchAutomationWebhook(order: Order, items: OrderItem[]): Promise<void> {
+  const webhookUrl = (process.env.AUTOMATION_WEBHOOK_URL || '').trim();
+  if (!webhookUrl || !/^https?:\/\//i.test(webhookUrl)) return;
+
+  try {
+    await fetch(webhookUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(4000),
+      body: JSON.stringify({
+        orderId: order.order_code,
+        lineType: order.lineType,
+        customer: {
+          name: order.customer_name,
+          idDoc: order.customer_id_doc,
+          email: order.customer_email,
+          whatsapp: order.customer_whatsapp,
+          city: order.shipping_city,
+        },
+        items: items.map((item) => ({
+          productId: item.product_id,
+          name: item.product_name_snapshot,
+          quantity: item.quantity,
+          unitPriceUsd: item.unit_price_usd_snapshot,
+          lineTotalUsd: item.line_total_usd,
+        })),
+        totalUsd: order.total_usd,
+        totalBs: order.total_bs,
+        paymentMethod: order.payment_method,
+        source: order.source_page,
+      }),
+    });
+  } catch {
+    // Non-blocking automation webhook: never fail order creation if unreachable
+  }
+}
+
 const app = express();
+app.set('trust proxy', 1);
 const PORT = Number(process.env.PORT || 3001);
 const isProduction = process.env.NODE_ENV === 'production';
+
+function shouldSetSecureCookie(req: express.Request): boolean {
+  return isProduction && (req.secure || req.get('x-forwarded-proto') === 'https');
+}
 
 // Security headers via Helmet
 app.use(
@@ -166,6 +246,7 @@ app.post('/api/cart/quote', (req, res) => {
 
   let subtotalUsd = 0;
   let hasPhysicalOrKit = false;
+  let hasCourseItems = false;
 
   for (const item of items) {
     const productId = sanitizeText(item?.product_id, 60);
@@ -173,7 +254,9 @@ app.post('/api/cart/quote', (req, res) => {
     const product = db.products.find((p) => p.id === productId && p.is_active);
     if (product && qty > 0) {
       subtotalUsd = round2(subtotalUsd + round2(product.price_usd) * qty);
-      if (product.item_type !== 'course') {
+      if (product.item_type === 'course' || product.category === 'cursos') {
+        hasCourseItems = true;
+      } else {
         hasPhysicalOrKit = true;
       }
     }
@@ -203,16 +286,18 @@ app.post('/api/cart/quote', (req, res) => {
     bcv_rate: bcvRate,
     total_bs: totalBs,
     has_physical_items: hasPhysicalOrKit,
+    has_course_items: hasCourseItems,
   });
 });
 
-// Inbound Lead Capture (Home lead magnet / B2B contact)
+// Inbound Lead Capture (Home lead magnet / course waitlist / B2B contact)
 app.post('/api/leads', rateLimit('leads', 10, 60_000), async (req, res) => {
   const name = sanitizeText(req.body?.name, 100);
   const email = sanitizeText(req.body?.email, 150).toLowerCase();
   const whatsapp = sanitizeText(req.body?.whatsapp, 30);
   const skinInterest = sanitizeText(req.body?.skin_interest, 120);
   const sourcePage = sanitizeText(req.body?.source_page || '/', 200) || '/';
+  const lineType = inferLeadLineType(req.body?.lineType, skinInterest, sourcePage);
 
   if (name.length < 2) {
     res.status(400).json({ error: 'Ingresa tu nombre.' });
@@ -229,6 +314,7 @@ app.post('/api/leads', rateLimit('leads', 10, 60_000), async (req, res) => {
 
   const lead = {
     id: `lead-${crypto.randomUUID().slice(0, 8)}`,
+    lineType,
     name,
     email,
     whatsapp: whatsapp || 'No proporcionado',
@@ -243,12 +329,13 @@ app.post('/api/leads', rateLimit('leads', 10, 60_000), async (req, res) => {
 
   res.status(201).json({
     message:
-      '¡Listo! Tu guía de Skincare Coreano para Piel Latina está desbloqueada.',
+      '¡Listo! Tu solicitud ha sido registrada con éxito.',
     lead_id: lead.id,
+    lineType,
   });
 });
 
-// Create Order (Checkout) — Authoritative server-side calculations
+// Create Order (Checkout) — Authoritative server-side calculations & automatic lineType split
 app.post('/api/orders', rateLimit('orders', 15, 60_000), async (req, res) => {
   try {
     // Reject forbidden card/PIN fields explicitly if ever sent
@@ -263,28 +350,43 @@ app.post('/api/orders', rateLimit('orders', 15, 60_000), async (req, res) => {
       }
     }
 
-    const { order, items } = await createAuthoritativeOrder(req.body);
+    const { order, items, createdOrders } = await createAuthoritativeOrder(req.body);
 
-    const receiptToken = signToken(
-      {
-        sub: order.id,
-        role: 'order_receipt',
-        orderCode: order.order_code,
-      },
-      60 * 60 * 24 // 24h access to own receipt
-    );
+    const splitOrdersWithTokens = createdOrders.map((bundle) => ({
+      order: bundle.order,
+      items: bundle.items,
+      receipt_token: signToken(
+        {
+          sub: bundle.order.id,
+          role: 'order_receipt',
+          orderCode: bundle.order.order_code,
+        },
+        60 * 60 * 24
+      ),
+    }));
+
+    const receiptToken = splitOrdersWithTokens[0].receipt_token;
 
     res.cookie(ORDER_COOKIE_NAME, receiptToken, {
       httpOnly: true,
+      path: '/',
       sameSite: 'lax',
-      secure: isProduction,
+      secure: shouldSetSecureCookie(req),
       maxAge: 24 * 60 * 60 * 1000,
     });
+
+    // Fire optional non-blocking webhook per order
+    void Promise.all(
+      createdOrders.map((bundle) =>
+        dispatchAutomationWebhook(bundle.order, bundle.items)
+      )
+    );
 
     res.status(201).json({
       order,
       items,
       receipt_token: receiptToken,
+      split_orders: splitOrdersWithTokens,
     });
   } catch (err) {
     if (err instanceof BusinessError) {
@@ -325,11 +427,19 @@ app.get('/api/orders/:orderCode', (req, res) => {
 // ================== ADMIN AUTH & MANAGEMENT ==================
 
 app.post('/api/admin/login', rateLimit('admin-login', 8, 60_000), (req, res) => {
+  if (!isAdminPasswordConfigured()) {
+    res.status(503).json({
+      error:
+        'No hay clave administrativa configurada en el servidor. Define ADMIN_PASSWORD en el archivo .env de la raíz y reinicia npm run dev.',
+    });
+    return;
+  }
+
   const email = sanitizeText(req.body?.email, 150);
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
   if (!verifyAdminCredentials(email, password)) {
-    res.status(401).json({ error: 'Credenciales inválidas.' });
+    res.status(401).json({ error: 'Correo o contraseña inválidos.' });
     return;
   }
 
@@ -343,8 +453,9 @@ app.post('/api/admin/login', rateLimit('admin-login', 8, 60_000), (req, res) => 
 
   res.cookie(ADMIN_COOKIE_NAME, token, {
     httpOnly: true,
+    path: '/',
     sameSite: 'lax',
-    secure: isProduction,
+    secure: shouldSetSecureCookie(req),
     maxAge: 8 * 60 * 60 * 1000,
   });
 
@@ -352,12 +463,16 @@ app.post('/api/admin/login', rateLimit('admin-login', 8, 60_000), (req, res) => 
 });
 
 app.post('/api/admin/logout', (_req, res) => {
-  res.clearCookie(ADMIN_COOKIE_NAME);
+  res.clearCookie(ADMIN_COOKIE_NAME, { path: '/' });
   res.json({ authenticated: false });
 });
 
 app.get('/api/admin/me', (req, res) => {
-  res.json({ authenticated: isAdminAuthenticated(req) });
+  res.json({
+    authenticated: isAdminAuthenticated(req),
+    configured: isAdminPasswordConfigured(),
+    admin_email: getAdminEmail(),
+  });
 });
 
 // Admin: Get full dashboard data (orders, products, settings, leads, inbound analytics)

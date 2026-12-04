@@ -59,6 +59,10 @@ export function CheckoutPage() {
   const hasPhysicalItems = cart.some(
     (i) => i.product.item_type !== 'course' && i.product.category !== 'cursos'
   );
+  const hasCourseItems = cart.some(
+    (i) => i.product.item_type === 'course' || i.product.category === 'cursos'
+  );
+  const hasMixedLineTypes = hasPhysicalItems && hasCourseItems;
 
   // Courses/workshops never use national_shipping
   useEffect(() => {
@@ -146,12 +150,29 @@ export function CheckoutPage() {
           `cb_receipt_${res.order.order_code}`,
           res.receipt_token
         );
+        if (Array.isArray(res.split_orders)) {
+          for (const bundle of res.split_orders) {
+            sessionStorage.setItem(
+              `cb_receipt_${bundle.order.order_code}`,
+              bundle.receipt_token
+            );
+          }
+        }
       } catch {
         // cookie fallback also set by server
       }
 
+      const relatedCodes =
+        res.split_orders && res.split_orders.length > 1
+          ? res.split_orders.slice(1).map((b) => b.order.order_code)
+          : [];
+      const relatedQuery =
+        relatedCodes.length > 0
+          ? `?related=${encodeURIComponent(relatedCodes.join(','))}`
+          : '';
+
       clearCart();
-      navigate(`/orden/${res.order.order_code}`);
+      navigate(`/orden/${res.order.order_code}${relatedQuery}`);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'No pudimos procesar tu pedido.'
@@ -233,6 +254,17 @@ export function CheckoutPage() {
 
       <form onSubmit={handleSubmit} className="mt-8 grid gap-8 lg:grid-cols-12">
         <div className="space-y-6 lg:col-span-7">
+          {hasMixedLineTypes && (
+            <div className="rounded-2xl border border-[#940451]/30 bg-[#fff4fa] p-4 text-xs text-[#4e092e]">
+              <strong className="block text-[#940451]">
+                Separación automática por línea de negocio
+              </strong>
+              <span className="mt-1 block leading-relaxed">
+                Tu carrito combina productos físicos de Romas Beauty y formación de Academia CandyBlush. Al confirmar, crearemos automáticamente dos órdenes independientes (<strong>Producto</strong> y <strong>Curso</strong>) para gestionar envíos y cupos por separado sin cargos extras de envío en tus cursos.
+              </span>
+            </div>
+          )}
+
           {/* Paso 1: Datos de la clienta */}
           <section className="rounded-3xl border border-[#eadcdf] bg-white p-6">
             <h2 className="font-serif text-2xl font-bold text-[#1F1A1C]">

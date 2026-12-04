@@ -9,6 +9,11 @@ import { useStore } from '../context/StoreContext';
 import { ASSET_MAP } from '../data/publicAssets';
 import { api } from '../lib/api';
 import { formatBs } from '../lib/currency';
+import {
+  clearCampaignContext,
+  getCampaignContext,
+  resolveInterestToCategory,
+} from '../lib/tracking';
 import type { Product } from '../types';
 
 const CATEGORIES = [
@@ -73,11 +78,24 @@ export function ShopPage({ forcedCategory }: { forcedCategory?: string }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
 
-  const categoryParam = forcedCategory || searchParams.get('categoria') || 'all';
+  const rawInterest = searchParams.get('interest') || '';
+  const sourceParam = searchParams.get('source') || searchParams.get('utm_source') || '';
+  const storedCampaign = getCampaignContext();
+  const interestCategory = rawInterest
+    ? resolveInterestToCategory(rawInterest)
+    : !searchParams.get('categoria') && storedCampaign?.interest
+      ? resolveInterestToCategory(storedCampaign.interest)
+      : null;
+
+  const categoryParam =
+    forcedCategory || searchParams.get('categoria') || interestCategory || 'all';
   const skinParam = searchParams.get('piel') || 'all';
   const queryParam = searchParams.get('q') || '';
   const sortParam = searchParams.get('orden') || 'featured';
 
+  const [showWelcomeBanner, setShowWelcomeBanner] = useState(
+    Boolean(sourceParam || rawInterest || storedCampaign)
+  );
   const [searchInput, setSearchInput] = useState(queryParam);
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
@@ -139,6 +157,8 @@ export function ShopPage({ forcedCategory }: { forcedCategory?: string }) {
 
   const clearAllFilters = () => {
     setSearchInput('');
+    clearCampaignContext();
+    setShowWelcomeBanner(false);
     if (forcedCategory) navigate('/tienda');
     else setSearchParams({});
   };
@@ -157,6 +177,44 @@ export function ShopPage({ forcedCategory }: { forcedCategory?: string }) {
         <Breadcrumbs
           items={[{ label: 'Inicio', to: '/' }, { label: seoMeta.h1 }]}
         />
+
+        {showWelcomeBanner && (sourceParam || rawInterest || storedCampaign) && (
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#e3cdd7] bg-[#fff4fa] px-4 py-3 text-xs text-[#4e092e]">
+            <div className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4 shrink-0 text-[#940451]" />
+              <span>
+                Bienvenida desde{' '}
+                <strong className="capitalize">
+                  {sourceParam || storedCampaign?.source || 'Instagram'}
+                </strong>
+                {(rawInterest || storedCampaign?.interest) &&
+                  ` · Mostrando selección para "${rawInterest || storedCampaign?.interest}".`}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              {categoryParam !== 'all' && !forcedCategory && (
+                <button
+                  type="button"
+                  onClick={clearAllFilters}
+                  className="rounded-full border border-[#86576d] bg-white px-3 py-1 font-semibold text-[#210917] hover:bg-[#fcedef]"
+                >
+                  Ver todo el catálogo
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label="Cerrar aviso"
+                onClick={() => {
+                  clearCampaignContext();
+                  setShowWelcomeBanner(false);
+                }}
+                className="rounded-full p-1 text-[#6c4056] hover:bg-[#f3dce5]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Header */}
         <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#e9dce1] pb-5">

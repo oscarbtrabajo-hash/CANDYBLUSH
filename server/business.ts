@@ -8,10 +8,12 @@ import {
 } from './security.js';
 import type {
   DeliveryMethod,
+  LineType,
   Order,
   OrderItem,
   PaymentMethod,
   PaymentStatus,
+  Product,
 } from './types.js';
 
 export function round2(value: number): number {
@@ -20,6 +22,12 @@ export function round2(value: number): number {
 
 export const FREE_SHIPPING_THRESHOLD_USD = 80;
 export const NATIONAL_SHIPPING_COST_USD = 5;
+
+export function resolveProductLineType(product: Product): LineType {
+  return product.item_type === 'course' || product.category === 'cursos'
+    ? 'curso'
+    : 'producto';
+}
 
 export function evaluatePromoDiscount(
   subtotalUsd: number,
@@ -78,9 +86,18 @@ export class BusinessError extends Error {
   }
 }
 
+export interface CreatedOrderBundle {
+  order: Order;
+  items: OrderItem[];
+}
+
 export async function createAuthoritativeOrder(
   rawInput: CreateOrderInput
-): Promise<{ order: Order; items: OrderItem[] }> {
+): Promise<{
+  order: Order;
+  items: OrderItem[];
+  createdOrders: CreatedOrderBundle[];
+}> {
   const customer_name = sanitizeText(rawInput.customer_name, 120);
   const customer_id_doc = sanitizeText(rawInput.customer_id_doc, 30).toUpperCase();
   const customer_email = sanitizeText(rawInput.customer_email, 150).toLowerCase();
@@ -132,22 +149,11 @@ export async function createAuthoritativeOrder(
     throw new BusinessError('Método de pago inválido.');
   }
 
-  // Regla de negocio: efectivo_tienda solo aplica para pickup en tienda
+  // Regla de negocio: efectivo_tienda solo aplica para retiro presencial
   if (delivery_method === 'national_shipping' && payment_method === 'efectivo_tienda') {
     throw new BusinessError(
       'El pago en efectivo en tienda solo está disponible para retiro presencial en Barcelona, Venezuela.'
     );
-  }
-
-  if (delivery_method === 'national_shipping') {
-    if (shipping_city.length < 2) {
-      throw new BusinessError('Indica la ciudad/estado de destino para el envío.');
-    }
-    if (shipping_agency_or_address.length < 5) {
-      throw new BusinessError(
-        'Indica la agencia MRW / Zoom o dirección exacta de entrega.'
-      );
-    }
   }
 
   if (payment_method === 'pago_movil' || payment_method === 'transferencia') {
@@ -179,8 +185,7 @@ export async function createAuthoritativeOrder(
     requestedQtyById.set(productId, (requestedQtyById.get(productId) || 0) + qty);
   }
 
-  let createdOrder: Order | null = null;
-  let createdItems: OrderItem[] = [];
+  const createdOrders: CreatedOrderBundle[] = [];
 
   await saveDb((db) => {
     const settings = db.store_settings;
@@ -189,14 +194,13 @@ export async function createAuthoritativeOrder(
       throw new BusinessError('Tasa BCV no configurada correctamente.', 500);
     }
 
-    const orderId = `ord-${crypto.randomUUID().slice(0, 8)}`;
-    const orderCode = `CB-${db.next_order_number}`;
+    const groupedLines: Record<'producto' | 'curso', Array<{ product: Product; quantity: number }>> = {
+      producto: [],
+      curso: [],
+    };
 
-    let subtotalUsd = 0;
-    let hasPhysicalOrKit = false;
-    const nextOrderItems: OrderItem[] = [];
+    let combinedSubtotalUsd = 0;
 
-    // Validate stock & compute line totals from authoritative DB prices
     for (const [productId, quantity] of requestedQtyById.entries()) {
       const product = db.products.find((p) => p.id === productId && p.is_active);
       if (!product) {
@@ -209,96 +213,147 @@ export async function createAuthoritativeOrder(
           `Stock insuficiente para "${product.name}". Disponible: ${product.stock} unidad(es).`
         );
       }
-      if (product.item_type !== 'course') {
-        hasPhysicalOrKit = true;
-      }
 
-      const unitPrice = round2(product.price_usd);
-      const lineTotal = round2(unitPrice * quantity);
-      subtotalUsd = round2(subtotalUsd + lineTotal);
-
-      nextOrderItems.push({
-        id: `oi-${crypto.randomUUID().slice(0, 8)}`,
-        order_id: orderId,
-        product_id: product.id,
-        product_name_snapshot: product.name,
-        unit_price_usd_snapshot: unitPrice,
-        quantity,
-        line_total_usd: lineTotal,
-      });
+      const lineType = resolveProductLineType(product) === 'curso' ? 'curso' : 'producto';
+      groupedLines[lineType].push({ product, quantity });
+      combinedSubtotalUsd = round2(combinedSubtotalUsd + round2(product.price_usd) * quantity);
     }
 
-    const { promo_code, discount_usd } = evaluatePromoDiscount(
-      subtotalUsd,
+    const hasPhysicalGroup = groupedLines.producto.length > 0;
+    if (hasPhysicalGroup && delivery_method === 'national_shipping') {
+      if (shipping_city.length < 2) {
+        throw new BusinessError('Indica la ciudad/estado de destino para el envío.');
+      }
+      if (shipping_agency_or_address.length < 5) {
+        throw new BusinessError(
+          'Indica la agencia MRW / Zoom o dirección exacta de entrega.'
+        );
+      }
+    }
+
+    const { promo_code, discount_usd: totalDiscountUsd } = evaluatePromoDiscount(
+      combinedSubtotalUsd,
       rawInput.promo_code
     );
-    const netSubtotal = Math.max(0, round2(subtotalUsd - discount_usd));
-    const shippingCostUsd = calculateShippingCost(
-      delivery_method,
-      netSubtotal,
-      hasPhysicalOrKit
+
+    const activeGroups = (['producto', 'curso'] as const).filter(
+      (groupType) => groupedLines[groupType].length > 0
     );
-    const totalUsd = round2(netSubtotal + shippingCostUsd);
-    const totalBs = round2(totalUsd * bcvRateApplied);
 
-    const paymentStatus: PaymentStatus =
-      payment_method === 'efectivo_tienda' ? 'cash_on_pickup' : 'pending_verification';
+    let remainingDiscount = totalDiscountUsd;
+    const createdTimestamp = new Date().toISOString();
 
-    const order: Order = {
-      id: orderId,
-      order_code: orderCode,
-      created_at: new Date().toISOString(),
-      customer_name,
-      customer_id_doc,
-      customer_email,
-      customer_whatsapp,
-      delivery_method,
-      shipping_city:
-        delivery_method === 'pickup' ? 'Barcelona, Anzoátegui' : shipping_city,
-      shipping_agency_or_address:
-        delivery_method === 'pickup'
-          ? `Retiro en tienda: ${settings.pickup_location}`
-          : shipping_agency_or_address,
-      payment_method,
-      payment_reference:
-        payment_method === 'efectivo_tienda'
-          ? 'Pago en efectivo al retirar en Barcelona, Venezuela'
-          : payment_reference,
-      subtotal_usd: subtotalUsd,
-      discount_usd,
-      promo_code,
-      shipping_cost_usd: shippingCostUsd,
-      total_usd: totalUsd,
-      bcv_rate_applied: bcvRateApplied,
-      total_bs: totalBs,
-      payment_status: paymentStatus,
-      order_status: 'new',
-      accepted_terms: true,
-      source_page,
-    };
+    for (let idx = 0; idx < activeGroups.length; idx++) {
+      const groupLineType = activeGroups[idx];
+      const entries = groupedLines[groupLineType];
+      const orderId = `ord-${crypto.randomUUID().slice(0, 8)}`;
+      const orderCode = `CB-${db.next_order_number}`;
+      db.next_order_number += 1;
 
-    // Deduct stock
+      let groupSubtotalUsd = 0;
+      const nextOrderItems: OrderItem[] = [];
+
+      for (const { product, quantity } of entries) {
+        const unitPrice = round2(product.price_usd);
+        const lineTotal = round2(unitPrice * quantity);
+        groupSubtotalUsd = round2(groupSubtotalUsd + lineTotal);
+
+        nextOrderItems.push({
+          id: `oi-${crypto.randomUUID().slice(0, 8)}`,
+          order_id: orderId,
+          product_id: product.id,
+          product_name_snapshot: product.name,
+          unit_price_usd_snapshot: unitPrice,
+          quantity,
+          line_total_usd: lineTotal,
+          lineType: groupLineType,
+        });
+      }
+
+      const isLastGroup = idx === activeGroups.length - 1;
+      const groupDiscountUsd = isLastGroup
+        ? round2(remainingDiscount)
+        : combinedSubtotalUsd > 0
+          ? round2((totalDiscountUsd * groupSubtotalUsd) / combinedSubtotalUsd)
+          : 0;
+      remainingDiscount = round2(Math.max(0, remainingDiscount - groupDiscountUsd));
+
+      const groupNetSubtotal = Math.max(0, round2(groupSubtotalUsd - groupDiscountUsd));
+      const isCourseGroup = groupLineType === 'curso';
+      const effectiveDelivery: DeliveryMethod = isCourseGroup ? 'pickup' : delivery_method;
+      const shippingCostUsd = calculateShippingCost(
+        effectiveDelivery,
+        groupNetSubtotal,
+        !isCourseGroup
+      );
+      const totalUsd = round2(groupNetSubtotal + shippingCostUsd);
+      const totalBs = round2(totalUsd * bcvRateApplied);
+
+      const paymentStatus: PaymentStatus =
+        payment_method === 'efectivo_tienda' ? 'cash_on_pickup' : 'pending_verification';
+
+      const order: Order = {
+        id: orderId,
+        order_code: orderCode,
+        lineType: groupLineType,
+        created_at: createdTimestamp,
+        customer_name,
+        customer_id_doc,
+        customer_email,
+        customer_whatsapp,
+        delivery_method: effectiveDelivery,
+        shipping_city: isCourseGroup
+          ? 'Barcelona, Anzoátegui'
+          : effectiveDelivery === 'pickup'
+            ? 'Barcelona, Anzoátegui'
+            : shipping_city,
+        shipping_agency_or_address: isCourseGroup
+          ? 'Reserva Academia CandyBlush (Sin envío físico)'
+          : effectiveDelivery === 'pickup'
+            ? `Retiro en tienda: ${settings.pickup_location}`
+            : shipping_agency_or_address,
+        payment_method,
+        payment_reference:
+          payment_method === 'efectivo_tienda'
+            ? 'Pago en efectivo al retirar en Barcelona, Venezuela'
+            : payment_reference,
+        subtotal_usd: groupSubtotalUsd,
+        discount_usd: groupDiscountUsd,
+        promo_code,
+        shipping_cost_usd: shippingCostUsd,
+        total_usd: totalUsd,
+        bcv_rate_applied: bcvRateApplied,
+        total_bs: totalBs,
+        payment_status: paymentStatus,
+        order_status: 'new',
+        accepted_terms: true,
+        source_page,
+      };
+
+      db.orders.unshift(order);
+      db.order_items.push(...nextOrderItems);
+      createdOrders.push({ order, items: nextOrderItems });
+    }
+
+    // Deduct stock atomically after all split orders succeed
     for (const [productId, quantity] of requestedQtyById.entries()) {
       const product = db.products.find((p) => p.id === productId);
       if (product) {
         product.stock = Math.max(0, product.stock - quantity);
-        product.updated_at = new Date().toISOString();
+        product.updated_at = createdTimestamp;
       }
     }
-
-    db.next_order_number += 1;
-    db.orders.unshift(order);
-    db.order_items.push(...nextOrderItems);
-
-    createdOrder = order;
-    createdItems = nextOrderItems;
   });
 
-  if (!createdOrder) {
+  if (createdOrders.length === 0) {
     throw new BusinessError('No se pudo procesar la orden.', 500);
   }
 
-  return { order: createdOrder, items: createdItems };
+  return {
+    order: createdOrders[0].order,
+    items: createdOrders[0].items,
+    createdOrders,
+  };
 }
 
 export function getPublicStoreSettings() {

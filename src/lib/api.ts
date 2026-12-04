@@ -2,6 +2,7 @@ import type {
   CartQuote,
   DeliveryMethod,
   InboundLead,
+  LineType,
   Order,
   OrderItem,
   OrderStatus,
@@ -81,8 +82,13 @@ export const api = {
     whatsapp: string;
     skin_interest: string;
     source_page: string;
+    lineType?: LineType;
   }) {
-    return requestJson<{ message: string; lead_id: string }>('/api/leads', {
+    return requestJson<{
+      message: string;
+      lead_id: string;
+      lineType: LineType;
+    }>('/api/leads', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
@@ -107,6 +113,11 @@ export const api = {
       order: Order;
       items: OrderItem[];
       receipt_token: string;
+      split_orders?: Array<{
+        order: Order;
+        items: OrderItem[];
+        receipt_token: string;
+      }>;
     }>('/api/orders', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -124,7 +135,11 @@ export const api = {
   },
 
   adminMe() {
-    return requestJson<{ authenticated: boolean }>('/api/admin/me');
+    return requestJson<{
+      authenticated: boolean;
+      configured?: boolean;
+      admin_email?: string;
+    }>('/api/admin/me');
   },
 
   adminLogin(email: string, password: string) {

@@ -78,6 +78,7 @@ export function CasesPage() {
         whatsapp,
         skin_interest: `[MQL - B2B Media Kit] ${proposal || 'Alianza comercial / Campaña'}`,
         source_page: getInboundSource(),
+        lineType: 'b2b',
       });
       setConfirmation({
         brand,

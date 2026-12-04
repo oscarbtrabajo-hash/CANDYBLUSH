@@ -1,8 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   BarChart3,
+  Briefcase,
+  Download,
   ExternalLink,
+  Filter,
+  GraduationCap,
   Lock,
   LogOut,
   Package,
@@ -18,6 +22,11 @@ import { useAuth } from '../context/AuthContext';
 import { useStore } from '../context/StoreContext';
 import { PRODUCT_ASSET_OPTIONS } from '../data/publicAssets';
 import { api } from '../lib/api';
+import {
+  buildLeadCsvRows,
+  buildOrderCsvRows,
+  downloadCsvFile,
+} from '../lib/csvExport';
 import {
   CATEGORY_LABELS,
   PAYMENT_METHOD_LABELS,
@@ -36,7 +45,39 @@ import type {
   StoreSettings,
 } from '../types';
 
-type AdminTab = 'settings' | 'products' | 'orders' | 'inbound';
+type AdminTab =
+  | 'orders_productos'
+  | 'orders_cursos'
+  | 'leads_b2b'
+  | 'catalog'
+  | 'settings'
+  | 'inbound';
+
+type DateRangeFilter = 'all' | 'today' | '7d' | '30d' | 'custom';
+
+function matchesDateFilter(
+  isoDate: string,
+  range: DateRangeFilter,
+  customDay: string
+): boolean {
+  if (range === 'all') return true;
+  const d = new Date(isoDate);
+  if (Number.isNaN(d.getTime())) return false;
+  const now = new Date();
+  if (range === 'today') {
+    return d.toDateString() === now.toDateString();
+  }
+  if (range === '7d') {
+    return now.getTime() - d.getTime() <= 7 * 86400000;
+  }
+  if (range === '30d') {
+    return now.getTime() - d.getTime() <= 30 * 86400000;
+  }
+  if (range === 'custom' && customDay) {
+    return isoDate.slice(0, 10) === customDay;
+  }
+  return true;
+}
 
 const EMPTY_PRODUCT_FORM = {
   id: '',
@@ -59,7 +100,14 @@ const EMPTY_PRODUCT_FORM = {
 };
 
 export function AdminPage() {
-  const { isAdmin, checkingAuth, login, logout } = useAuth();
+  const {
+    isAdmin,
+    adminConfigured,
+    adminEmailHint,
+    checkingAuth,
+    login,
+    logout,
+  } = useAuth();
   const { refreshStore } = useStore();
 
   const [email, setEmail] = useState('');
@@ -67,7 +115,16 @@ export function AdminPage() {
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loggingIn, setLoggingIn] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<AdminTab>('settings');
+  useEffect(() => {
+    if (adminEmailHint) {
+      setEmail((prev) => prev || adminEmailHint);
+    }
+  }, [adminEmailHint]);
+
+  const [activeTab, setActiveTab] = useState<AdminTab>('orders_productos');
+  const [dateFilter, setDateFilter] = useState<DateRangeFilter>('all');
+  const [customDate, setCustomDate] = useState('');
+  const [statusFilter, setStatusFilter] = useState<string>('all');
   const [loadingData, setLoadingData] = useState(false);
   const [syncingBcv, setSyncingBcv] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -238,6 +295,118 @@ export function AdminPage() {
     }
   };
 
+  const orderItemsByOrderId = useMemo(() => {
+    const map = new Map<string, OrderItem[]>();
+    for (const item of orderItems) {
+      const list = map.get(item.order_id) || [];
+      list.push(item);
+      map.set(item.order_id, list);
+    }
+    return map;
+  }, [orderItems]);
+
+  const filterOrder = useCallback(
+    (order: Order) => {
+      if (!matchesDateFilter(order.created_at, dateFilter, customDate)) {
+        return false;
+      }
+      if (statusFilter === 'all') return true;
+      if (statusFilter === 'pending_verification' || statusFilter === 'verified') {
+        return order.payment_status === statusFilter;
+      }
+      return order.order_status === statusFilter;
+    },
+    [dateFilter, customDate, statusFilter]
+  );
+
+  const productOrdersAll = useMemo(
+    () => orders.filter((o) => o.lineType !== 'curso'),
+    [orders]
+  );
+  const courseOrdersAll = useMemo(
+    () => orders.filter((o) => o.lineType === 'curso'),
+    [orders]
+  );
+
+  const productOrdersFiltered = useMemo(
+    () => productOrdersAll.filter(filterOrder),
+    [productOrdersAll, filterOrder]
+  );
+  const courseOrdersFiltered = useMemo(
+    () => courseOrdersAll.filter(filterOrder),
+    [courseOrdersAll, filterOrder]
+  );
+
+  const courseLeadsAll = useMemo(
+    () => leads.filter((l) => l.lineType === 'curso'),
+    [leads]
+  );
+  const b2bLeadsAll = useMemo(
+    () => leads.filter((l) => l.lineType === 'b2b'),
+    [leads]
+  );
+  const productLeadsAll = useMemo(
+    () => leads.filter((l) => l.lineType !== 'curso' && l.lineType !== 'b2b'),
+    [leads]
+  );
+
+  const courseLeadsFiltered = useMemo(
+    () =>
+      courseLeadsAll.filter((l) =>
+        matchesDateFilter(l.created_at, dateFilter, customDate)
+      ),
+    [courseLeadsAll, dateFilter, customDate]
+  );
+  const b2bLeadsFiltered = useMemo(
+    () =>
+      b2bLeadsAll.filter((l) =>
+        matchesDateFilter(l.created_at, dateFilter, customDate)
+      ),
+    [b2bLeadsAll, dateFilter, customDate]
+  );
+  const productLeadsFiltered = useMemo(
+    () =>
+      productLeadsAll.filter((l) =>
+        matchesDateFilter(l.created_at, dateFilter, customDate)
+      ),
+    [productLeadsAll, dateFilter, customDate]
+  );
+
+  const todayStamp = new Date().toISOString().slice(0, 10);
+
+  const handleExportProducts = () => {
+    const rows = [
+      ...buildOrderCsvRows(productOrdersFiltered, orderItems),
+      ...buildLeadCsvRows(productLeadsFiltered),
+    ];
+    downloadCsvFile(`candyblush-productos-${todayStamp}.csv`, rows);
+    setFeedback(`Exportados ${rows.length} registro(s) de Productos a CSV.`);
+  };
+
+  const handleExportCourses = () => {
+    const rows = [
+      ...buildOrderCsvRows(courseOrdersFiltered, orderItems),
+      ...buildLeadCsvRows(courseLeadsFiltered),
+    ];
+    downloadCsvFile(`candyblush-cursos-${todayStamp}.csv`, rows);
+    setFeedback(`Exportados ${rows.length} registro(s) de Cursos / Academia a CSV.`);
+  };
+
+  const handleExportB2b = () => {
+    const rows = buildLeadCsvRows(b2bLeadsFiltered);
+    downloadCsvFile(`candyblush-b2b-${todayStamp}.csv`, rows);
+    setFeedback(`Exportados ${rows.length} registro(s) de Alianzas B2B a CSV.`);
+  };
+
+  const handleExportAllSeparated = () => {
+    handleExportProducts();
+    setTimeout(() => handleExportCourses(), 180);
+    setTimeout(() => handleExportB2b(), 360);
+    setFeedback(
+      'Descarga iniciada en 3 archivos CSV separados: Productos, Cursos y Alianzas B2B.'
+    );
+  };
+
   if (checkingAuth) {
     return (
       <div className="mx-auto max-w-4xl px-4 py-16">
@@ -262,8 +431,20 @@ export function AdminPage() {
             Panel Administrativo
           </h1>
           <p className="mt-1 text-center text-xs text-[#6B5E62]">
-            Inicia sesión para gestionar productos, tasa BCV y pedidos.
+            Inicia sesión con las credenciales configuradas en <code>.env</code>.
           </p>
+
+          {!adminConfigured && (
+            <div
+              role="alert"
+              className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900"
+            >
+              <strong>Configuración pendiente en local:</strong> crea el archivo{' '}
+              <code>.env</code> en la raíz a partir de <code>.env.example</code>,
+              define <code>ADMIN_PASSWORD</code> y reinicia{' '}
+              <code>npm run dev</code>.
+            </div>
+          )}
 
           <form onSubmit={handleLogin} className="mt-6 space-y-4">
             <div>
@@ -273,20 +454,22 @@ export function AdminPage() {
               <input
                 type="email"
                 required
+                autoComplete="username"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="admin@candyblushromas.com"
+                placeholder={adminEmailHint}
                 className="mt-1 w-full rounded-xl border border-[#e3cfd5] bg-[#fdfaf8] px-3.5 py-2.5 text-sm outline-none focus:border-[#631c31]"
               />
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-[#433338]">
-                Contraseña
+                Contraseña (<code>ADMIN_PASSWORD</code>)
               </label>
               <input
                 type="password"
                 required
+                autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
@@ -351,13 +534,150 @@ export function AdminPage() {
         </div>
       </div>
 
+      {/* Resumen rápido por línea de negocio */}
+      <div className="mt-6 grid gap-4 sm:grid-cols-3">
+        <button
+          type="button"
+          onClick={() => setActiveTab('orders_productos')}
+          className="rounded-2xl border border-[#efe2e6] bg-white p-4 text-left transition hover:border-[#8B263E]/50"
+        >
+          <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-[#8c2f4d]">
+            <span>Productos</span>
+            <ShoppingCart className="h-4 w-4" />
+          </div>
+          <p className="mt-2 font-serif text-3xl font-bold text-[#241b1e]">
+            {productOrdersAll.length} pedidos
+          </p>
+          <p className="mt-0.5 text-xs text-[#6d5960]">
+            {formatUsd(
+              productOrdersAll
+                .filter((o) => o.order_status !== 'cancelled')
+                .reduce((acc, o) => acc + o.total_usd, 0)
+            )}{' '}
+            · {productLeadsAll.length} quiz/consultas
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('orders_cursos')}
+          className="rounded-2xl border border-[#efe2e6] bg-white p-4 text-left transition hover:border-[#8B263E]/50"
+        >
+          <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-[#8c2f4d]">
+            <span>Cursos / Academia</span>
+            <GraduationCap className="h-4 w-4" />
+          </div>
+          <p className="mt-2 font-serif text-3xl font-bold text-[#241b1e]">
+            {courseOrdersAll.length + courseLeadsAll.length} registros
+          </p>
+          <p className="mt-0.5 text-xs text-[#6d5960]">
+            {courseOrdersAll.length} inscripciones · {courseLeadsAll.length}{' '}
+            lista de espera
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('leads_b2b')}
+          className="rounded-2xl border border-[#efe2e6] bg-white p-4 text-left transition hover:border-[#8B263E]/50"
+        >
+          <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-[#8c2f4d]">
+            <span>Alianzas B2B</span>
+            <Briefcase className="h-4 w-4" />
+          </div>
+          <p className="mt-2 font-serif text-3xl font-bold text-[#241b1e]">
+            {b2bLeadsAll.length} solicitudes
+          </p>
+          <p className="mt-0.5 text-xs text-[#6d5960]">
+            Marcas patrocinadoras y Media Kit
+          </p>
+        </button>
+      </div>
+
+      {/* Filtro compartido por fecha, estado y exportación global */}
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#efe2e6] bg-white px-4 py-3 text-xs">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="inline-flex items-center gap-1 font-bold text-[#433338]">
+            <Filter className="h-3.5 w-3.5 text-[#8c2f4d]" /> Filtros:
+          </span>
+          <select
+            value={dateFilter}
+            onChange={(e) => setDateFilter(e.target.value as DateRangeFilter)}
+            aria-label="Filtrar por fecha"
+            className="min-h-[36px] rounded-xl border border-[#e3cfd5] bg-[#fdfaf8] px-3 font-medium text-[#241b1e]"
+          >
+            <option value="all">Todas las fechas</option>
+            <option value="today">Hoy</option>
+            <option value="7d">Últimos 7 días</option>
+            <option value="30d">Últimos 30 días</option>
+            <option value="custom">Fecha específica</option>
+          </select>
+
+          {dateFilter === 'custom' && (
+            <input
+              type="date"
+              value={customDate}
+              onChange={(e) => setCustomDate(e.target.value)}
+              className="min-h-[36px] rounded-xl border border-[#e3cfd5] bg-[#fdfaf8] px-2.5"
+            />
+          )}
+
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            aria-label="Filtrar por estado"
+            className="min-h-[36px] rounded-xl border border-[#e3cfd5] bg-[#fdfaf8] px-3 font-medium text-[#241b1e]"
+          >
+            <option value="all">Todos los estados</option>
+            <option value="pending_verification">Pago por verificar</option>
+            <option value="verified">Pago verificado</option>
+            <option value="new">Nuevo</option>
+            <option value="preparing">Preparando</option>
+            <option value="shipped_or_ready">Enviado / Listo</option>
+            <option value="completed">Completado</option>
+            <option value="cancelled">Cancelado</option>
+          </select>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleExportAllSeparated}
+          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[#8B263E] bg-[#F3E2E4]/70 px-4 font-semibold text-[#631c31] hover:bg-[#F3E2E4]"
+        >
+          <Download className="h-3.5 w-3.5" />
+          Exportar todo separado por tipo (.csv)
+        </button>
+      </div>
+
       {/* Tabs */}
-      <div className="mt-6 flex flex-wrap gap-2">
+      <div className="mt-5 flex flex-wrap gap-2">
         {[
+          {
+            key: 'orders_productos',
+            label: `Productos (${productOrdersFiltered.length})`,
+            icon: ShoppingCart,
+          },
+          {
+            key: 'orders_cursos',
+            label: `Cursos / Academia (${courseOrdersFiltered.length + courseLeadsFiltered.length})`,
+            icon: GraduationCap,
+          },
+          {
+            key: 'leads_b2b',
+            label: `Alianzas B2B (${b2bLeadsFiltered.length})`,
+            icon: Briefcase,
+          },
+          {
+            key: 'catalog',
+            label: `Catálogo (${products.length})`,
+            icon: Package,
+          },
           { key: 'settings', label: 'Tasa BCV & Pagos', icon: Settings },
-          { key: 'orders', label: `Pedidos (${orders.length})`, icon: ShoppingCart },
-          { key: 'products', label: `Productos (${products.length})`, icon: Package },
-          { key: 'inbound', label: `Inbound & Leads (${leads.length})`, icon: BarChart3 },
+          {
+            key: 'inbound',
+            label: `Atribución (${inboundSources.length})`,
+            icon: BarChart3,
+          },
         ].map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.key;
@@ -596,148 +916,465 @@ export function AdminPage() {
         </form>
       )}
 
-      {/* TAB 2: Orders */}
-      {activeTab === 'orders' && (
-        <div className="mt-6 space-y-4">
-          {orders.map((order) => {
-            const itemsForOrder = orderItems.filter(
-              (i) => i.order_id === order.id
-            );
-            return (
-              <article
-                key={order.id}
-                className="rounded-3xl border border-[#efe2e6] bg-white p-6 shadow-2xs"
-              >
-                <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#f3e6ea] pb-4">
-                  <div>
-                    <div className="flex items-center gap-2.5">
-                      <h3 className="font-serif text-2xl font-bold text-[#241b1e]">
-                        {order.order_code}
-                      </h3>
-                      <Link
-                        to={`/orden/${order.order_code}`}
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#631c31] hover:underline"
-                      >
-                        Ver comprobante <ExternalLink className="h-3 w-3" />
-                      </Link>
-                    </div>
-                    <p className="text-xs text-[#6d5960]">
-                      {new Date(order.created_at).toLocaleString('es-VE')} ·
-                      Origen Inbound:{' '}
-                      <code className="rounded bg-[#f9ebef] px-1.5 py-0.5 text-[#631c31]">
-                        {order.source_page}
-                      </code>
+      {/* TAB: Productos (Pedidos físicos + Quiz Skincare) */}
+      {activeTab === 'orders_productos' && (
+        <div className="mt-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-serif text-2xl font-bold text-[#241b1e]">
+                Pedidos de Productos Físicos ({productOrdersFiltered.length})
+              </h2>
+              <p className="text-xs text-[#6d5960]">
+                Línea Productos · Incluye dirección MRW/Zoom o retiro y método de pago.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleExportProducts}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#631c31] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#7d2440]"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Exportar a Excel (.csv)
+            </button>
+          </div>
+
+          <div className="overflow-x-auto rounded-3xl border border-[#efe2e6] bg-white shadow-2xs">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[#fdf5f7] uppercase text-[#6d5960]">
+                <tr>
+                  <th className="px-4 py-3">Orden</th>
+                  <th className="px-4 py-3">Fecha</th>
+                  <th className="px-4 py-3">Cliente / WhatsApp</th>
+                  <th className="px-4 py-3">Dirección / Entrega</th>
+                  <th className="px-4 py-3">Detalle</th>
+                  <th className="px-4 py-3">Total USD / Bs</th>
+                  <th className="px-4 py-3">Método de Pago</th>
+                  <th className="px-4 py-3">Estado</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#f3e6ea]">
+                {productOrdersFiltered.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={8}
+                      className="px-4 py-8 text-center text-[#6d5960]"
+                    >
+                      No hay pedidos de productos para los filtros seleccionados.
+                    </td>
+                  </tr>
+                ) : (
+                  productOrdersFiltered.map((order) => {
+                    const itemsForOrder = orderItemsByOrderId.get(order.id) || [];
+                    return (
+                      <tr key={order.id} className="align-top">
+                        <td className="px-4 py-3 font-bold text-[#241b1e]">
+                          <span>{order.order_code}</span>
+                          <Link
+                            to={`/orden/${order.order_code}`}
+                            className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-[#631c31] hover:underline"
+                          >
+                            Comprobante <ExternalLink className="h-3 w-3" />
+                          </Link>
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap text-[#6d5960]">
+                          {new Date(order.created_at).toLocaleDateString('es-VE')}
+                        </td>
+                        <td className="px-4 py-3">
+                          <strong className="block text-[#241b1e]">
+                            {order.customer_name}
+                          </strong>
+                          <span>{order.customer_whatsapp}</span>
+                          <span className="block text-[11px] text-[#6d5960]">
+                            {order.customer_id_doc}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 max-w-[220px]">
+                          <strong className="block text-[#241b1e]">
+                            {order.delivery_method === 'pickup'
+                              ? 'Retiro Barcelona'
+                              : 'MRW / Zoom'}{' '}
+                            ({order.shipping_city})
+                          </strong>
+                          <span className="text-[11px] text-[#6d5960]">
+                            {order.shipping_agency_or_address}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 max-w-[240px]">
+                          {itemsForOrder
+                            .map((i) => `${i.quantity}x ${i.product_name_snapshot}`)
+                            .join(' · ')}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <strong className="block text-[#241b1e]">
+                            {formatUsd(order.total_usd)}
+                          </strong>
+                          <span className="text-[11px] font-semibold text-[#8c2f4d]">
+                            {formatBs(order.total_bs)}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3">
+                          <strong className="block text-[#241b1e]">
+                            {PAYMENT_METHOD_LABELS[order.payment_method]}
+                          </strong>
+                          <span className="text-[11px] text-[#6d5960]">
+                            Ref: {order.payment_reference}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 space-y-1.5 min-w-[155px]">
+                          <select
+                            aria-label={`Estado de pago ${order.order_code}`}
+                            value={order.payment_status}
+                            onChange={(e) =>
+                              void handleUpdateOrder(order.id, {
+                                payment_status: e.target.value as PaymentStatus,
+                              })
+                            }
+                            className="w-full rounded-lg border border-[#e3cfd5] bg-[#fdfaf8] px-2 py-1 text-[11px] font-semibold"
+                          >
+                            <option value="pending_verification">
+                              Pendiente verificar
+                            </option>
+                            <option value="verified">Pago verificado</option>
+                            <option value="cash_on_pickup">
+                              Efectivo al retirar
+                            </option>
+                            <option value="cancelled">Anulado</option>
+                          </select>
+                          <select
+                            aria-label={`Estado del pedido ${order.order_code}`}
+                            value={order.order_status}
+                            onChange={(e) =>
+                              void handleUpdateOrder(order.id, {
+                                order_status: e.target.value as OrderStatus,
+                              })
+                            }
+                            className="w-full rounded-lg border border-[#e3cfd5] bg-[#fdfaf8] px-2 py-1 text-[11px] font-semibold"
+                          >
+                            <option value="new">Nuevo</option>
+                            <option value="preparing">Preparando</option>
+                            <option value="shipped_or_ready">
+                              Enviado / Listo
+                            </option>
+                            <option value="completed">Completado</option>
+                            <option value="cancelled">Cancelado</option>
+                          </select>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {productLeadsFiltered.length > 0 && (
+            <div className="rounded-3xl border border-[#efe2e6] bg-white p-5">
+              <h3 className="font-serif text-lg font-bold text-[#241b1e]">
+                Consultas / Quiz Skincare ({productLeadsFiltered.length})
+              </h3>
+              <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
+                {productLeadsFiltered.map((lead) => (
+                  <div
+                    key={lead.id}
+                    className="rounded-2xl border border-[#f2e6ea] bg-[#fdfaf8] p-3 text-xs"
+                  >
+                    <strong className="text-[#241b1e]">{lead.name}</strong> ·{' '}
+                    <span className="text-[#8c2f4d] font-semibold">
+                      {lead.skin_interest}
+                    </span>
+                    <p className="mt-0.5 text-[#5e4a50]">
+                      {lead.email} · {lead.whatsapp}
                     </p>
                   </div>
-
-                  <div className="text-right">
-                    <p className="text-lg font-bold text-[#241b1e]">
-                      {formatUsd(order.total_usd)}
-                    </p>
-                    <p className="text-xs font-semibold text-[#8c2f4d]">
-                      {formatBs(order.total_bs)} (Tasa congelada:{' '}
-                      {order.bcv_rate_applied.toFixed(2)})
-                    </p>
-                  </div>
-                </div>
-
-                <div className="mt-4 grid gap-4 text-xs md:grid-cols-3">
-                  <div className="space-y-1">
-                    <strong className="block uppercase text-[#8c2f4d]">
-                      Cliente
-                    </strong>
-                    <p>{order.customer_name}</p>
-                    <p>
-                      {order.customer_id_doc} · {order.customer_whatsapp}
-                    </p>
-                    <p className="text-[#6d5960]">{order.customer_email}</p>
-                  </div>
-
-                  <div className="space-y-1">
-                    <strong className="block uppercase text-[#8c2f4d]">
-                      Entrega & Pago
-                    </strong>
-                    <p>
-                      {order.delivery_method === 'pickup'
-                        ? 'Retiro Barcelona'
-                        : 'MRW / Zoom'}{' '}
-                      ({order.shipping_city})
-                    </p>
-                    <p className="text-[#6d5960]">
-                      {order.shipping_agency_or_address}
-                    </p>
-                    <p>
-                      {PAYMENT_METHOD_LABELS[order.payment_method]} · Ref:{' '}
-                      <strong>{order.payment_reference}</strong>
-                    </p>
-                  </div>
-
-                  <div className="space-y-2">
-                    <div>
-                      <label className="block font-bold uppercase text-[#8c2f4d]">
-                        Estado de Pago
-                      </label>
-                      <select
-                        value={order.payment_status}
-                        onChange={(e) =>
-                          void handleUpdateOrder(order.id, {
-                            payment_status: e.target.value as PaymentStatus,
-                          })
-                        }
-                        className="mt-1 w-full rounded-xl border border-[#e3cfd5] bg-[#fdfaf8] px-2.5 py-1.5 text-xs font-semibold"
-                      >
-                        <option value="pending_verification">
-                          Pendiente por verificar
-                        </option>
-                        <option value="verified">Pago Verificado</option>
-                        <option value="cash_on_pickup">
-                          Efectivo al retirar
-                        </option>
-                        <option value="cancelled">Anulado</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block font-bold uppercase text-[#8c2f4d]">
-                        Estado del Pedido
-                      </label>
-                      <select
-                        value={order.order_status}
-                        onChange={(e) =>
-                          void handleUpdateOrder(order.id, {
-                            order_status: e.target.value as OrderStatus,
-                          })
-                        }
-                        className="mt-1 w-full rounded-xl border border-[#e3cfd5] bg-[#fdfaf8] px-2.5 py-1.5 text-xs font-semibold"
-                      >
-                        <option value="new">Nuevo</option>
-                        <option value="preparing">Preparando</option>
-                        <option value="shipped_or_ready">
-                          Enviado / Listo en tienda
-                        </option>
-                        <option value="completed">Completado</option>
-                        <option value="cancelled">Cancelado</option>
-                      </select>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="mt-4 rounded-2xl bg-[#fdfaf8] p-3 text-xs text-[#433338]">
-                  <strong>Ítems:</strong>{' '}
-                  {itemsForOrder
-                    .map(
-                      (i) =>
-                        `${i.quantity}x ${i.product_name_snapshot} (${formatUsd(i.line_total_usd)})`
-                    )
-                    .join(' · ')}
-                </div>
-              </article>
-            );
-          })}
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
-      {/* TAB 3: Products */}
-      {activeTab === 'products' && (
+      {/* TAB: Cursos / Academia */}
+      {activeTab === 'orders_cursos' && (
+        <div className="mt-6 space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-serif text-2xl font-bold text-[#241b1e]">
+                Cursos / Academia ({courseOrdersFiltered.length} inscripciones ·{' '}
+                {courseLeadsFiltered.length} lista de espera)
+              </h2>
+              <p className="text-xs text-[#6d5960]">
+                Línea Cursos · Modalidad, cupos reservados, correo de alumna y estado de pago.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleExportCourses}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#631c31] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#7d2440]"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Exportar a Excel (.csv)
+            </button>
+          </div>
+
+          <div className="overflow-x-auto rounded-3xl border border-[#efe2e6] bg-white shadow-2xs">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[#fdf5f7] uppercase text-[#6d5960]">
+                <tr>
+                  <th className="px-4 py-3">Inscripción</th>
+                  <th className="px-4 py-3">Fecha</th>
+                  <th className="px-4 py-3">Alumna</th>
+                  <th className="px-4 py-3">Correo / WhatsApp</th>
+                  <th className="px-4 py-3">Curso / Modalidad / Cupos</th>
+                  <th className="px-4 py-3">Total USD / Bs</th>
+                  <th className="px-4 py-3">Método de Pago</th>
+                  <th className="px-4 py-3">Estado</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#f3e6ea]">
+                {courseOrdersFiltered.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={8}
+                      className="px-4 py-8 text-center text-[#6d5960]"
+                    >
+                      No hay inscripciones pagadas en Cursos / Academia para este filtro.
+                    </td>
+                  </tr>
+                ) : (
+                  courseOrdersFiltered.map((order) => {
+                    const itemsForOrder = orderItemsByOrderId.get(order.id) || [];
+                    return (
+                      <tr key={order.id} className="align-top">
+                        <td className="px-4 py-3 font-bold text-[#241b1e]">
+                          <span>{order.order_code}</span>
+                          <Link
+                            to={`/orden/${order.order_code}`}
+                            className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-[#631c31] hover:underline"
+                          >
+                            Ver reserva <ExternalLink className="h-3 w-3" />
+                          </Link>
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap text-[#6d5960]">
+                          {new Date(order.created_at).toLocaleDateString('es-VE')}
+                        </td>
+                        <td className="px-4 py-3 font-semibold text-[#241b1e]">
+                          {order.customer_name}
+                        </td>
+                        <td className="px-4 py-3">
+                          <span className="block text-[#241b1e]">
+                            {order.customer_email}
+                          </span>
+                          <span className="text-[11px] text-[#6d5960]">
+                            {order.customer_whatsapp}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 max-w-[260px]">
+                          {itemsForOrder.map((i) => {
+                            const isPres = /presencial|vip/i.test(
+                              i.product_name_snapshot
+                            );
+                            return (
+                              <div key={i.id} className="mb-1">
+                                <span className="font-semibold text-[#241b1e]">
+                                  {i.product_name_snapshot}
+                                </span>
+                                <span className="block text-[11px] text-[#8c2f4d]">
+                                  {isPres
+                                    ? 'Presencial Barcelona'
+                                    : 'Modalidad Online'}{' '}
+                                  · {i.quantity} cupo(s)
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <strong className="block text-[#241b1e]">
+                            {formatUsd(order.total_usd)}
+                          </strong>
+                          <span className="text-[11px] font-semibold text-[#8c2f4d]">
+                            {formatBs(order.total_bs)}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3">
+                          <strong className="block text-[#241b1e]">
+                            {PAYMENT_METHOD_LABELS[order.payment_method]}
+                          </strong>
+                          <span className="text-[11px] text-[#6d5960]">
+                            Ref: {order.payment_reference}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 space-y-1.5 min-w-[155px]">
+                          <select
+                            aria-label={`Estado pago curso ${order.order_code}`}
+                            value={order.payment_status}
+                            onChange={(e) =>
+                              void handleUpdateOrder(order.id, {
+                                payment_status: e.target.value as PaymentStatus,
+                              })
+                            }
+                            className="w-full rounded-lg border border-[#e3cfd5] bg-[#fdfaf8] px-2 py-1 text-[11px] font-semibold"
+                          >
+                            <option value="pending_verification">
+                              Pendiente verificar
+                            </option>
+                            <option value="verified">Cupo confirmado</option>
+                            <option value="cash_on_pickup">
+                              Pago en sede
+                            </option>
+                            <option value="cancelled">Anulado</option>
+                          </select>
+                          <select
+                            aria-label={`Estado curso ${order.order_code}`}
+                            value={order.order_status}
+                            onChange={(e) =>
+                              void handleUpdateOrder(order.id, {
+                                order_status: e.target.value as OrderStatus,
+                              })
+                            }
+                            className="w-full rounded-lg border border-[#e3cfd5] bg-[#fdfaf8] px-2 py-1 text-[11px] font-semibold"
+                          >
+                            <option value="new">Inscrita</option>
+                            <option value="preparing">Material enviado</option>
+                            <option value="shipped_or_ready">Lista para clase</option>
+                            <option value="completed">Completado</option>
+                            <option value="cancelled">Cancelado</option>
+                          </select>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="rounded-3xl border border-[#efe2e6] bg-white p-6">
+            <h3 className="font-serif text-xl font-bold text-[#241b1e]">
+              Lista de Espera &amp; Registros Academia ({courseLeadsFiltered.length})
+            </h3>
+            {courseLeadsFiltered.length === 0 ? (
+              <p className="mt-2 text-xs text-[#6d5960]">
+                Sin registros en lista de espera para este filtro.
+              </p>
+            ) : (
+              <div className="mt-3 overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#fdf5f7] uppercase text-[#6d5960]">
+                    <tr>
+                      <th className="px-3 py-2">ID</th>
+                      <th className="px-3 py-2">Fecha</th>
+                      <th className="px-3 py-2">Alumna / Interesada</th>
+                      <th className="px-3 py-2">Correo</th>
+                      <th className="px-3 py-2">WhatsApp</th>
+                      <th className="px-3 py-2">Curso / Interés</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#f3e6ea]">
+                    {courseLeadsFiltered.map((lead) => (
+                      <tr key={lead.id}>
+                        <td className="px-3 py-2 font-mono text-[11px]">
+                          {lead.id}
+                        </td>
+                        <td className="px-3 py-2 text-[#6d5960]">
+                          {new Date(lead.created_at).toLocaleDateString('es-VE')}
+                        </td>
+                        <td className="px-3 py-2 font-semibold text-[#241b1e]">
+                          {lead.name}
+                        </td>
+                        <td className="px-3 py-2">{lead.email}</td>
+                        <td className="px-3 py-2">{lead.whatsapp}</td>
+                        <td className="px-3 py-2 text-[#8c2f4d] font-medium">
+                          {lead.skin_interest}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB: Alianzas B2B */}
+      {activeTab === 'leads_b2b' && (
+        <div className="mt-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-serif text-2xl font-bold text-[#241b1e]">
+                Alianzas B2B &amp; Marcas ({b2bLeadsFiltered.length})
+              </h2>
+              <p className="text-xs text-[#6d5960]">
+                Línea B2B · Marcas patrocinadoras, solicitudes de Media Kit y propuestas comerciales.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleExportB2b}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#631c31] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#7d2440]"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Exportar a Excel (.csv)
+            </button>
+          </div>
+
+          <div className="overflow-x-auto rounded-3xl border border-[#efe2e6] bg-white shadow-2xs">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[#fdf5f7] uppercase text-[#6d5960]">
+                <tr>
+                  <th className="px-4 py-3">ID</th>
+                  <th className="px-4 py-3">Fecha</th>
+                  <th className="px-4 py-3">Marca / Empresa</th>
+                  <th className="px-4 py-3">Correo corporativo</th>
+                  <th className="px-4 py-3">WhatsApp</th>
+                  <th className="px-4 py-3">Propuesta / Campaña</th>
+                  <th className="px-4 py-3">Origen</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#f3e6ea]">
+                {b2bLeadsFiltered.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={7}
+                      className="px-4 py-8 text-center text-[#6d5960]"
+                    >
+                      No hay solicitudes B2B registradas para este filtro.
+                    </td>
+                  </tr>
+                ) : (
+                  b2bLeadsFiltered.map((lead) => (
+                    <tr key={lead.id}>
+                      <td className="px-4 py-3 font-mono text-[11px]">
+                        {lead.id}
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap text-[#6d5960]">
+                        {new Date(lead.created_at).toLocaleDateString('es-VE')}
+                      </td>
+                      <td className="px-4 py-3 font-bold text-[#241b1e]">
+                        {lead.name}
+                      </td>
+                      <td className="px-4 py-3">{lead.email}</td>
+                      <td className="px-4 py-3">{lead.whatsapp}</td>
+                      <td className="px-4 py-3 text-[#433338]">
+                        {lead.skin_interest}
+                      </td>
+                      <td className="px-4 py-3">
+                        <code className="rounded bg-[#fdf5f7] px-2 py-0.5 text-[11px] text-[#631c31]">
+                          {lead.source_page}
+                        </code>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* TAB: Catálogo */}
+      {activeTab === 'catalog' && (
         <div className="mt-6 space-y-4">
           <div className="flex justify-end">
             <button
